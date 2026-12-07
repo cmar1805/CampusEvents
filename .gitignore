@@ -7,3 +7,16 @@
 **/bin/
 **/obj/
 /artifacts/
+
+# SQL Server local installation
+MSSQL17.MSSQLSERVER/
+
+# Visual Studio
+.vs/
+
+# Local databases
+*.mdf
+*.ldf
+
+# User secrets
+secrets.json
