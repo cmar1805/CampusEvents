@@ -1,0 +1,296 @@
+using CampusEvents.Data;
+using CampusEvents.Models;
+using CampusEvents.Services;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+
+namespace CampusEvents.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class RegistrationServiceTests
+{
+    private const string TestConnectionEnvironmentVariable = "CEMS_TEST_CONNECTION";
+    private const string RequiredDatabaseName = "CampusEvents_Tests";
+
+    private readonly HashSet<string> _createdUserIds = new(StringComparer.Ordinal);
+    private string _participantId = string.Empty;
+    private string? _connectionString;
+    private int _categoryId;
+    private int _eventId;
+    private bool _migrationsApplied;
+
+    [TestInitialize]
+    public async Task InitializeAsync()
+    {
+        var connectionString =
+            Environment.GetEnvironmentVariable(TestConnectionEnvironmentVariable);
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                $"Set {TestConnectionEnvironmentVariable} to an isolated SQL Server test database.");
+        }
+
+        var sqlConnectionString = new SqlConnectionStringBuilder(connectionString);
+        if (!string.Equals(
+                sqlConnectionString.InitialCatalog,
+                RequiredDatabaseName,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"{TestConnectionEnvironmentVariable} must target '{RequiredDatabaseName}'.");
+        }
+
+        _connectionString = sqlConnectionString.ConnectionString;
+
+        await using var context = CreateContext();
+        await context.Database.MigrateAsync();
+        _migrationsApplied = true;
+
+        var now = DateTime.Now;
+        var participant = CreateTestUser("Participant");
+        _participantId = participant.Id;
+        var category = new Category
+        {
+            Name = $"Registration test {Guid.NewGuid():N}"
+        };
+
+        context.Users.Add(participant);
+        context.Categories.Add(category);
+        await context.SaveChangesAsync();
+        _categoryId = category.Id;
+
+        var eventItem = new Event
+        {
+            Title = $"Registration test {Guid.NewGuid():N}",
+            Description = "Temporary automated registration test.",
+            Location = "Test location",
+            StartDateTime = now.AddDays(2),
+            EndDateTime = now.AddDays(2).AddHours(1),
+            Capacity = 2,
+            Status = EventStatus.Published,
+            CreatedAt = now,
+            CategoryId = category.Id,
+            OrganizerId = participant.Id
+        };
+
+        context.Events.Add(eventItem);
+        await context.SaveChangesAsync();
+        _eventId = eventItem.Id;
+    }
+
+    [TestCleanup]
+    public async Task CleanupAsync()
+    {
+        if (!_migrationsApplied || string.IsNullOrWhiteSpace(_connectionString))
+        {
+            return;
+        }
+
+        var userIds = _createdUserIds.ToArray();
+        await using var context = CreateContext();
+
+        await context.Registrations
+            .Where(registration =>
+                registration.EventId == _eventId || userIds.Contains(registration.UserId))
+            .ExecuteDeleteAsync();
+
+        await context.Events
+            .Where(eventItem => eventItem.Id == _eventId)
+            .ExecuteDeleteAsync();
+
+        await context.Categories
+            .Where(category => category.Id == _categoryId)
+            .ExecuteDeleteAsync();
+
+        await context.Users
+            .Where(user => userIds.Contains(user.Id))
+            .ExecuteDeleteAsync();
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenPublishedEventHasCapacity_CreatesRegistration()
+    {
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+
+        var result = await service.TryRegisterAsync(GetOnlyUserId(), _eventId);
+
+        Assert.AreEqual(RegistrationAttemptStatus.Success, result);
+        Assert.AreEqual(
+            1,
+            await context.Registrations.CountAsync(registration =>
+                registration.EventId == _eventId));
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenParticipantAlreadyRegistered_ReturnsDuplicateWithoutAddingAnother()
+    {
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+        var participantId = GetOnlyUserId();
+
+        var firstResult = await service.TryRegisterAsync(participantId, _eventId);
+        var secondResult = await service.TryRegisterAsync(participantId, _eventId);
+
+        Assert.AreEqual(RegistrationAttemptStatus.Success, firstResult);
+        Assert.AreEqual(RegistrationAttemptStatus.Duplicate, secondResult);
+        Assert.AreEqual(
+            1,
+            await context.Registrations.CountAsync(registration =>
+                registration.EventId == _eventId));
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenEventIsFull_ReturnsFullWithoutAddingRegistration()
+    {
+        await using (var setupContext = CreateContext())
+        {
+            var eventItem = await setupContext.Events.SingleAsync(item => item.Id == _eventId);
+            eventItem.Capacity = 1;
+
+            var existingParticipant = CreateTestUser("Existing participant");
+            setupContext.Users.Add(existingParticipant);
+            setupContext.Registrations.Add(new Registration
+            {
+                UserId = existingParticipant.Id,
+                EventId = _eventId,
+                CreatedAt = DateTime.Now
+            });
+
+            await setupContext.SaveChangesAsync();
+        }
+
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+
+        var result = await service.TryRegisterAsync(GetOnlyUserId(), _eventId);
+
+        Assert.AreEqual(RegistrationAttemptStatus.Full, result);
+        Assert.AreEqual(
+            1,
+            await context.Registrations.CountAsync(registration =>
+                registration.EventId == _eventId));
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenParticipantsCompeteForFinalSeat_OnlyOneSucceeds()
+    {
+        var competingParticipant = CreateTestUser("Competing participant");
+        await using (var setupContext = CreateContext())
+        {
+            var eventItem = await setupContext.Events.SingleAsync(item => item.Id == _eventId);
+            eventItem.Capacity = 1;
+            setupContext.Users.Add(competingParticipant);
+            await setupContext.SaveChangesAsync();
+        }
+
+        var startGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<RegistrationAttemptStatus> RegisterAfterStartAsync(string userId)
+        {
+            await startGate.Task;
+            await using var context = CreateContext();
+            var service = new RegistrationService(context, TimeProvider.System);
+            return await service.TryRegisterAsync(userId, _eventId);
+        }
+
+        var firstAttempt = RegisterAfterStartAsync(_participantId);
+        var secondAttempt = RegisterAfterStartAsync(competingParticipant.Id);
+        startGate.SetResult(true);
+
+        var results = await Task.WhenAll(firstAttempt, secondAttempt);
+
+        Assert.AreEqual(
+            1,
+            results.Count(result => result == RegistrationAttemptStatus.Success));
+        Assert.AreEqual(
+            1,
+            results.Count(result => result == RegistrationAttemptStatus.Full));
+
+        await using var verificationContext = CreateContext();
+        Assert.AreEqual(
+            1,
+            await verificationContext.Registrations.CountAsync(registration =>
+                registration.EventId == _eventId));
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenEventIsDraft_ReturnsUnavailable()
+    {
+        await using (var setupContext = CreateContext())
+        {
+            var eventItem = await setupContext.Events.SingleAsync(item => item.Id == _eventId);
+            eventItem.Status = EventStatus.Draft;
+            await setupContext.SaveChangesAsync();
+        }
+
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+
+        var result = await service.TryRegisterAsync(GetOnlyUserId(), _eventId);
+
+        Assert.AreEqual(RegistrationAttemptStatus.Unavailable, result);
+        Assert.AreEqual(0, await context.Registrations.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenEventHasStarted_ReturnsUnavailable()
+    {
+        await using (var setupContext = CreateContext())
+        {
+            var eventItem = await setupContext.Events.SingleAsync(item => item.Id == _eventId);
+            eventItem.StartDateTime = DateTime.Now.AddMinutes(-1);
+            eventItem.EndDateTime = DateTime.Now.AddHours(1);
+            await setupContext.SaveChangesAsync();
+        }
+
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+
+        var result = await service.TryRegisterAsync(GetOnlyUserId(), _eventId);
+
+        Assert.AreEqual(RegistrationAttemptStatus.Unavailable, result);
+        Assert.AreEqual(0, await context.Registrations.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenEventDoesNotExist_ReturnsEventNotFound()
+    {
+        await using var context = CreateContext();
+        var service = new RegistrationService(context, TimeProvider.System);
+
+        var result = await service.TryRegisterAsync(GetOnlyUserId(), int.MaxValue);
+
+        Assert.AreEqual(RegistrationAttemptStatus.EventNotFound, result);
+    }
+
+    private ApplicationDbContext CreateContext()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlServer(_connectionString ??
+                throw new InvalidOperationException("The test database connection is unavailable."))
+            .Options;
+
+        return new ApplicationDbContext(options);
+    }
+
+    private ApplicationUser CreateTestUser(string displayName)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var email = $"{id}@example.test";
+        _createdUserIds.Add(id);
+
+        return new ApplicationUser
+        {
+            Id = id,
+            UserName = email,
+            Email = email,
+            DisplayName = displayName
+        };
+    }
+
+    private string GetOnlyUserId() => _participantId;
+}

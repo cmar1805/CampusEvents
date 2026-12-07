@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: "**/*.csproj"
+
+      - name: Start isolated SQL Server
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_name="cems-test-sql"
+          sql_password="Aa1!$(openssl rand -hex 24)"
+          echo "::add-mask::$sql_password"
+
+          docker run --detach \
+            --name "$container_name" \
+            --publish 1433:1433 \
+            --env ACCEPT_EULA=Y \
+            --env "MSSQL_SA_PASSWORD=$sql_password" \
+            mcr.microsoft.com/mssql/server:2022-latest
+
+          printf 'CEMS_TEST_CONNECTION=%s\n' \
+            "Server=localhost,1433;Database=CampusEvents_Tests;User ID=sa;Password=$sql_password;TrustServerCertificate=True;Encrypt=False;MultipleActiveResultSets=true" \
+            >> "$GITHUB_ENV"
+
+          for attempt in $(seq 1 60); do
+            if docker logs "$container_name" 2>&1 \
+              | grep -F "SQL Server is now ready for client connections" >/dev/null; then
+              echo "SQL Server is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs "$container_name"
+          echo "SQL Server did not become ready in 120 seconds." >&2
+          exit 1
+
+      - name: Build and test
+        run: dotnet test CampusEvents.sln --configuration Release
+
+      - name: Remove isolated SQL Server
+        if: always()
+        shell: bash
+        run: |
+          if docker container inspect cems-test-sql >/dev/null 2>&1; then
+            docker rm --force cems-test-sql
+          fi

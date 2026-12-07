@@ -4,13 +4,14 @@ CEMS is an ASP.NET Core MVC/Razor application using ASP.NET Core Identity, EF Co
 
 ## Repository layout
 
+- `CampusEvents.sln`: application and test solution.
 - `CampusEvents.csproj`: the application project (`net10.0`).
+- `Tests/CampusEvents.Tests/`: MSTest integration tests.
+- `RTM.MD`: capstone requirement matrix and evidence summary.
 - `Controllers/`, `Models/`, `Data/`, `Services/`, and `ViewModels/`: application code.
 - `Migrations/`: EF Core SQL Server migrations.
 - `Views/` and `wwwroot/`: Razor pages and project-owned CSS.
 - `docs/Project1-Traceability.md`: requirement status and acceptance evidence.
-
-There is currently no solution file or automated test project in this repository.
 
 ## Prerequisites and Development configuration
 
@@ -47,12 +48,25 @@ Stop the app with Ctrl+C. Event schedules currently use the application host's l
 
 ## Build and tests
 
-```cmd
-dotnet build .\CampusEvents.csproj
-dotnet test
+Restore and build the full solution:
+
+```powershell
+dotnet restore .\CampusEvents.sln
+dotnet build .\CampusEvents.sln
 ```
 
-`dotnet test` currently builds the application but discovers no test cases because no test project is present. Do not treat that command's successful build as regression-test evidence. The two pending final-seat checks are: race two Participants for the one remaining place and confirm exactly one succeeds; race a final-seat registration against an Organizer capacity reduction and confirm the committed registration count never exceeds the committed capacity. These SQL Server concurrency checks must not be substituted with EF in-memory or SQLite tests.
+The integration tests require an isolated SQL Server database. Set `CEMS_TEST_CONNECTION` for the current PowerShell session, then run:
+
+```powershell
+$env:CEMS_TEST_CONNECTION = "Server=localhost\SQLEXPRESS01;Database=CampusEvents_Tests;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true"
+dotnet test .\CampusEvents.sln --configuration Release
+```
+
+The test project refuses any database other than `CampusEvents_Tests`, applies the project migrations, and removes only the rows created by each test. Never point it at `CampusEventsDb` or a production database. Current SQL Server integration coverage includes successful, duplicate, full, unavailable, and missing-Event registration outcomes, plus two Participants competing for the final place. A separate race between final-seat registration and Organizer capacity reduction remains to be tested. SQL Server concurrency checks must not be substituted with EF InMemory or SQLite tests.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs the Release solution tests on pushes, pull requests, and manual dispatch. It starts a disposable SQL Server 2022 container with a random password, runs tests against `CampusEvents_Tests`, and removes the container even if a test fails. It does not use the Development or production database and requires no configured database secret.
 
 ## Roles, error handling, and quality checks
 
