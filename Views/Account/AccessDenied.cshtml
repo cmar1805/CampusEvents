@@ -1,0 +1,28 @@
+@{
+    ViewData["Title"] = "Access denied";
+}
+
+<h1>Access denied</h1>
+
+<p role="alert">
+    You do not have permission to access this page.
+</p>
+
+<p>
+    If you believe you should have access, sign in with an account that has the required role.
+</p>
+
+<div class="event-actions">
+    <a asp-controller="Events" asp-action="Index" class="button-primary">Browse Events</a>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <form asp-controller="Account" asp-action="Logout" method="post"
+              asp-antiforgery="true" class="logout-form">
+            <button type="submit" class="button-secondary">Sign out</button>
+        </form>
+    }
+    else
+    {
+        <a asp-controller="Account" asp-action="Login" class="button-secondary">Sign in</a>
+    }
+</div>
