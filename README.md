@@ -76,10 +76,30 @@ Use the traceability record for outstanding HTTP, browser, accessibility, compat
 
 ## Release and deployment
 
-Publish the portable Release artifact from this directory:
+### Railway manual deployment
+
+`Dockerfile` builds the `net10.0` app in a Linux container and listens on Railway's `PORT`. The app processes Railway's forwarded HTTPS headers when `RAILWAY_PUBLIC_DOMAIN` is present. Railway builds from the local directory; Docker and GitHub Actions are not required on the workstation.
+
+The Railway Free plan currently includes $5 of monthly usage credit, has a 0.5 GB per-service memory limit, and may sleep an idle service. Check current usage and limits before relying on the URL for a live demo.
+
+1. Install the Railway CLI, sign in with `railway login`, and link the project, environment, and service from this repository directory.
+2. In Railway Variables, set `ConnectionStrings__DefaultConnection` to the current Somee SQL Server connection string. Never put it in a repository file or shell command.
+3. Deploy the local source with `railway up`; Railway detects the root `Dockerfile`. Generate a Railway-provided domain and verify HTTPS.
+
+Live demo: <https://incredible-embrace-production.up.railway.app>
+
+### GitHub Actions continuous deployment
+
+`.github/workflows/cd.yml` deploys manually to the Railway production service and requires an explicit confirmation input; pushes do not deploy automatically. Add a Railway project token as the repository Actions secret `RAILWAY_TOKEN` (Settings → Secrets and variables → Actions). Never put the token in the workflow, source files, or chat. Run the CI workflow successfully before manually dispatching CD with the confirmation enabled, then verify the live URL above.
+
+Production seeding is disabled by default. To initialize demo categories, events, and the Administrator and Organizer accounts, explicitly set `SeedData__Enabled=true` and all four `SeedAccounts__Administrator__Email`, `SeedAccounts__Administrator__Password`, `SeedAccounts__Organizer__Email`, and `SeedAccounts__Organizer__Password` variables in Railway, then deploy once. The app fails startup if seeding is enabled without all four account settings. After confirming the seed completed, remove the seed-account variables and set `SeedData__Enabled=false`, then redeploy. Use unique strong passwords and do not share them. This seeding does not run database migrations.
+
+The database remains on Somee; production migrations were already applied there, and deployments must not apply them automatically. The Railway HTTPS site has served the public home and Events pages, and all eight UC flows were manually verified on 2026-12-08. A one-time production seed was run using protected Railway Variables; seeding is now disabled, the temporary seed-account variables were removed, and the service was redeployed. One Participant registration remains on `Library Research Night`; `Career Networking Lunch` and the `UC005` test event are cancelled. Temporary pagination drafts and the temporary Category were removed. The current public catalog therefore has one published upcoming event.
+
+To publish a framework-dependent Release artifact locally, use:
 
 ```cmd
 dotnet publish .\CampusEvents.csproj -c Release -o .\artifacts\CampusEvents-Release
 ```
 
-The artifact is generated output and must not be committed. No instructor-approved host, production SQL Server, protected configuration procedure, migration authorization, backup policy, or operational log access procedure has been supplied yet. Do not apply production migrations or claim deployment acceptance until those are approved and recorded in `docs/Project1-Traceability.md`.
+Generated artifacts must not be committed. The Somee website attempt returned HTTP 500.30 and is not accepted as a deployment. Railway is the active deployment; keep production credentials in Railway's protected Variables and do not apply production migrations automatically.

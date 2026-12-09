@@ -1,0 +1,10 @@
+**/.git
+**/.vs
+**/bin
+**/obj
+**/TestResults
+Tests/
+artifacts/
+appsettings.Development.json
+*.user
+*.suo

@@ -1,14 +1,28 @@
 using CampusEvents.Data;
 using CampusEvents.Models;
 using CampusEvents.Services;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+var isBehindRailwayProxy = !string.IsNullOrWhiteSpace(
+    builder.Configuration["RAILWAY_PUBLIC_DOMAIN"]);
 
 builder.Services.AddControllersWithViews();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RegistrationService>();
+
+if (isBehindRailwayProxy)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders =
+            ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException(
@@ -39,6 +53,11 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 var app = builder.Build();
 
+if (isBehindRailwayProxy)
+{
+    app.UseForwardedHeaders();
+}
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Home/Error");
@@ -58,8 +77,31 @@ app.MapControllerRoute(
     pattern: "{controller=Home}/{action=Index}/{id?}")
     .WithStaticAssets();
 
-if (app.Environment.IsDevelopment())
+var isProductionSeedEnabled = string.Equals(
+    builder.Configuration["SeedData:Enabled"],
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
+if (app.Environment.IsDevelopment() || isProductionSeedEnabled)
 {
+    if (!app.Environment.IsDevelopment())
+    {
+        var requiredSeedAccountSettings = new[]
+        {
+            "SeedAccounts:Administrator:Email",
+            "SeedAccounts:Administrator:Password",
+            "SeedAccounts:Organizer:Email",
+            "SeedAccounts:Organizer:Password"
+        };
+
+        if (requiredSeedAccountSettings.Any(
+                setting => string.IsNullOrWhiteSpace(builder.Configuration[setting])))
+        {
+            throw new InvalidOperationException(
+                "Production seeding is enabled, but one or more SeedAccounts settings are missing.");
+        }
+    }
+
     using var scope = app.Services.CreateScope();
     var services = scope.ServiceProvider;
     var context = services.GetRequiredService<ApplicationDbContext>();
