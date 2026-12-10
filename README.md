@@ -72,7 +72,7 @@ The test project refuses any database other than `CampusEvents_Tests` and applie
 
 Protected POST actions use anti-forgery validation. The non-Development exception handler returns a neutral shared error page; authorization, not navigation visibility, controls protected operations. Administrator accounts can grant Organizer membership, including to their own account; this project does not provide independent separation-of-duties governance, so production privilege provisioning and audit controls need instructor approval.
 
-Use the traceability record for outstanding HTTP, browser, accessibility, compatibility, performance, persistence, and concurrency verification. GitHub Actions CI run 8 passed for the local probe and HTTP test changes in commit `c749d7a` ([run](https://github.com/cmar1805/CampusEvents/actions/runs/48663907182)). Record browser names/versions and viewport sizes when those checks are completed.
+Use the traceability record for outstanding HTTP, browser, accessibility, compatibility, performance, persistence, and concurrency verification. GitHub Actions CI run 8 passed for the local probe and HTTP test changes in commit `c749d7a` ([run](https://github.com/cmar1805/CampusEvents/actions/runs/48663907182)). A limited UI smoke check used the VS Code embedded browser (Chrome 150.0.7871.250; Electron 43.8.13): the deployed Events page with one published event, and local Events/Register/Login pages, showed no horizontal overflow at requested widths 320, 390, 768, and 1280. Keyboard Tab reached the catalog controls and account form fields/buttons. Full keyboard and screen-reader testing and a second browser remain outstanding.
 
 ## Release and deployment
 
