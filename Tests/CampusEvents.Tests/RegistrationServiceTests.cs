@@ -218,6 +218,69 @@ public sealed class RegistrationServiceTests
     }
 
     [TestMethod]
+    public async Task TryRegisterAsync_WhenCapacityIsReducedConcurrently_PersistsConsistentState()
+    {
+        var startGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<RegistrationAttemptStatus> RegisterAfterStartAsync()
+        {
+            await startGate.Task;
+            await using var context = CreateContext();
+            var service = new RegistrationService(context, TimeProvider.System);
+            return await service.TryRegisterAsync(GetOnlyUserId(), _eventId);
+        }
+
+        async Task ReduceCapacityAfterStartAsync()
+        {
+            await startGate.Task;
+            await using var context = CreateContext();
+            await using var transaction =
+                await context.Database.BeginTransactionAsync();
+            var eventItem = await EventWriteLock.LoadAsync(context, _eventId);
+
+            Assert.IsNotNull(eventItem);
+            eventItem!.Capacity = 1;
+
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var registrationAttempt = RegisterAfterStartAsync();
+        var capacityReduction = ReduceCapacityAfterStartAsync();
+        startGate.SetResult(true);
+
+        var registrationResult = await registrationAttempt;
+        await capacityReduction;
+
+        Assert.IsTrue(
+            registrationResult is RegistrationAttemptStatus.Success or
+                RegistrationAttemptStatus.Full);
+
+        await using var verificationContext = CreateContext();
+        var eventItem = await verificationContext.Events
+            .SingleAsync(item => item.Id == _eventId);
+        var registrationCount = await verificationContext.Registrations
+            .CountAsync(registration => registration.EventId == _eventId);
+
+        Assert.AreEqual(1, eventItem.Capacity);
+        Assert.IsTrue(registrationCount is 0 or 1);
+        Assert.IsLessThanOrEqualTo(registrationCount, eventItem.Capacity);
+
+        await verificationContext.DisposeAsync();
+
+        await using var restartedContext = CreateContext();
+        var persistedEvent = await restartedContext.Events
+            .AsNoTracking()
+            .SingleAsync(item => item.Id == _eventId);
+        var persistedRegistrationCount = await restartedContext.Registrations
+            .CountAsync(registration => registration.EventId == _eventId);
+
+        Assert.AreEqual(1, persistedEvent.Capacity);
+        Assert.AreEqual(registrationCount, persistedRegistrationCount);
+    }
+
+    [TestMethod]
     public async Task TryRegisterAsync_WhenEventIsDraft_ReturnsUnavailable()
     {
         await using (var setupContext = CreateContext())

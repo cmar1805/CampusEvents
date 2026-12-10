@@ -62,7 +62,7 @@ $env:CEMS_TEST_CONNECTION = "Server=localhost\SQLEXPRESS01;Database=CampusEvents
 dotnet test .\CampusEvents.sln --configuration Release
 ```
 
-The test project refuses any database other than `CampusEvents_Tests`, applies the project migrations, and removes only the rows created by each test. Never point it at `CampusEventsDb` or a production database. Current SQL Server integration coverage includes successful, duplicate, full, unavailable, and missing-Event registration outcomes, plus two Participants competing for the final place. A separate race between final-seat registration and Organizer capacity reduction remains to be tested. SQL Server concurrency checks must not be substituted with EF InMemory or SQLite tests.
+The test project refuses any database other than `CampusEvents_Tests`, applies the project migrations, and removes only the rows created by each test. Never point it at `CampusEventsDb` or a production database. Current SQL Server integration coverage includes successful, duplicate, full, unavailable, and missing-Event registration outcomes, two Participants competing for the final place, and registration racing with Organizer capacity reduction. The capacity-race test checks persisted state through a newly opened EF context; broader application restart/recovery and other lifecycle races remain to be tested. SQL Server concurrency checks must not be substituted with EF InMemory or SQLite tests.
 
 ## Continuous integration
 
@@ -91,6 +91,8 @@ Live demo: <https://incredible-embrace-production.up.railway.app>
 ### GitHub Actions continuous deployment
 
 `.github/workflows/cd.yml` deploys manually to the Railway production service and requires an explicit confirmation input; pushes do not deploy automatically. Add a Railway project token as the repository Actions secret `RAILWAY_TOKEN` (Settings → Secrets and variables → Actions). Never put the token in the workflow, source files, or chat. Run the CI workflow successfully before manually dispatching CD with the confirmation enabled, then verify the live URL above.
+
+Verified release evidence: CI run 2 passed on commit `dcdfe5b` ([run 48227187588](https://github.com/cmar1805/CampusEvents/actions/runs/48227187588)); CD run 4 passed by manual dispatch ([run 48234877200](https://github.com/cmar1805/CampusEvents/actions/runs/48234877200)). Both the public home and Events routes returned HTTP 200 on 2026-12-10.
 
 Production seeding is disabled by default. To initialize demo categories, events, and the Administrator and Organizer accounts, explicitly set `SeedData__Enabled=true` and all four `SeedAccounts__Administrator__Email`, `SeedAccounts__Administrator__Password`, `SeedAccounts__Organizer__Email`, and `SeedAccounts__Organizer__Password` variables in Railway, then deploy once. The app fails startup if seeding is enabled without all four account settings. After confirming the seed completed, remove the seed-account variables and set `SeedData__Enabled=false`, then redeploy. Use unique strong passwords and do not share them. This seeding does not run database migrations.
 
