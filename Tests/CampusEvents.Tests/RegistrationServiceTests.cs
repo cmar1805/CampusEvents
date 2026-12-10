@@ -10,9 +10,6 @@ namespace CampusEvents.Tests;
 [DoNotParallelize]
 public sealed class RegistrationServiceTests
 {
-    private const string TestConnectionEnvironmentVariable = "CEMS_TEST_CONNECTION";
-    private const string RequiredDatabaseName = "CampusEvents_Tests";
-
     private readonly HashSet<string> _createdUserIds = new(StringComparer.Ordinal);
     private string _participantId = string.Empty;
     private string? _connectionString;
@@ -23,29 +20,10 @@ public sealed class RegistrationServiceTests
     [TestInitialize]
     public async Task InitializeAsync()
     {
-        var connectionString =
-            Environment.GetEnvironmentVariable(TestConnectionEnvironmentVariable);
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException(
-                $"Set {TestConnectionEnvironmentVariable} to an isolated SQL Server test database.");
-        }
-
-        var sqlConnectionString = new SqlConnectionStringBuilder(connectionString);
-        if (!string.Equals(
-                sqlConnectionString.InitialCatalog,
-                RequiredDatabaseName,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"{TestConnectionEnvironmentVariable} must target '{RequiredDatabaseName}'.");
-        }
-
-        _connectionString = sqlConnectionString.ConnectionString;
+        _connectionString = SqlServerTestDatabase.GetConnectionString();
 
         await using var context = CreateContext();
-        await context.Database.MigrateAsync();
+        await SqlServerTestDatabase.MigrateAsync(context);
         _migrationsApplied = true;
 
         var now = DateTime.Now;
@@ -265,7 +243,7 @@ public sealed class RegistrationServiceTests
 
         Assert.AreEqual(1, eventItem.Capacity);
         Assert.IsTrue(registrationCount is 0 or 1);
-        Assert.IsLessThanOrEqualTo(registrationCount, eventItem.Capacity);
+        Assert.IsLessThanOrEqualTo(eventItem.Capacity, registrationCount);
 
         await verificationContext.DisposeAsync();
 
@@ -277,6 +255,67 @@ public sealed class RegistrationServiceTests
             .CountAsync(registration => registration.EventId == _eventId);
 
         Assert.AreEqual(1, persistedEvent.Capacity);
+        Assert.AreEqual(registrationCount, persistedRegistrationCount);
+    }
+
+    [TestMethod]
+    public async Task TryRegisterAsync_WhenEventIsCancelledConcurrently_RespectsFinalLifecycleState()
+    {
+        var startGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<RegistrationAttemptStatus> RegisterAfterStartAsync()
+        {
+            await startGate.Task;
+            await using var context = CreateContext();
+            var service = new RegistrationService(context, TimeProvider.System);
+            return await service.TryRegisterAsync(_participantId, _eventId);
+        }
+
+        async Task CancelAfterStartAsync()
+        {
+            await startGate.Task;
+            await using var context = CreateContext();
+            await using var transaction =
+                await context.Database.BeginTransactionAsync();
+            var eventItem = await EventWriteLock.LoadAsync(context, _eventId);
+
+            Assert.IsNotNull(eventItem);
+            eventItem!.Status = EventStatus.Cancelled;
+
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var registrationAttempt = RegisterAfterStartAsync();
+        var cancellation = CancelAfterStartAsync();
+        startGate.SetResult(true);
+
+        var registrationResult = await registrationAttempt;
+        await cancellation;
+
+        Assert.IsTrue(
+            registrationResult is RegistrationAttemptStatus.Success or
+                RegistrationAttemptStatus.Unavailable);
+
+        await using var verificationContext = CreateContext();
+        var eventItem = await verificationContext.Events
+            .AsNoTracking()
+            .SingleAsync(item => item.Id == _eventId);
+        var registrationCount = await verificationContext.Registrations
+            .CountAsync(registration => registration.EventId == _eventId);
+
+        Assert.AreEqual(EventStatus.Cancelled, eventItem.Status);
+        Assert.IsLessThanOrEqualTo(eventItem.Capacity, registrationCount);
+
+        await using var restartedContext = CreateContext();
+        var persistedEvent = await restartedContext.Events
+            .AsNoTracking()
+            .SingleAsync(item => item.Id == _eventId);
+        var persistedRegistrationCount = await restartedContext.Registrations
+            .CountAsync(registration => registration.EventId == _eventId);
+
+        Assert.AreEqual(EventStatus.Cancelled, persistedEvent.Status);
         Assert.AreEqual(registrationCount, persistedRegistrationCount);
     }
 
@@ -332,12 +371,8 @@ public sealed class RegistrationServiceTests
 
     private ApplicationDbContext CreateContext()
     {
-        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseSqlServer(_connectionString ??
-                throw new InvalidOperationException("The test database connection is unavailable."))
-            .Options;
-
-        return new ApplicationDbContext(options);
+        return SqlServerTestDatabase.CreateContext(_connectionString ??
+            throw new InvalidOperationException("The test database connection is unavailable."));
     }
 
     private ApplicationUser CreateTestUser(string displayName)

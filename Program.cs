@@ -111,3 +111,7 @@ if (app.Environment.IsDevelopment() || isProductionSeedEnabled)
 }
 
 app.Run();
+
+public partial class Program
+{
+}
