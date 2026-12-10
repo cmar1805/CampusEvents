@@ -1,15 +1,50 @@
 ﻿@{
-    ViewData["Title"] = "Home";
+    ViewData["Title"] = "Campus Events";
 }
 
 <div class="home-intro">
-    <h1>Campus Events</h1>
+    <section class="home-hero" aria-labelledby="home-title">
+        <p class="home-eyebrow">Campus life, all in one place</p>
+        <h1 id="home-title">Find your next campus event</h1>
+        <p class="home-lead">
+            Explore what's happening, find events that interest you, and keep track
+            of the ones you plan to attend.
+        </p>
 
-    <p>
-        Discover what's happening on campus.
-    </p>
+        <div class="home-actions">
+            <a asp-controller="Events" asp-action="Index" class="button-primary">
+                Explore Events
+            </a>
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <a asp-controller="Registrations" asp-action="Mine" class="button-secondary">
+                    My Registrations
+                </a>
+            }
+            else
+            {
+                <a asp-controller="Account" asp-action="Register" class="button-secondary">
+                    Create an Account
+                </a>
+            }
+        </div>
+    </section>
 
-    <a asp-controller="Events" asp-action="Index" class="button-primary">
-        Explore Events
-    </a>
+    <section class="home-features" aria-labelledby="home-features-title">
+        <h2 id="home-features-title">Make the most of campus</h2>
+        <div class="home-feature-grid">
+            <article class="home-feature">
+                <h3>Discover events</h3>
+                <p>Browse upcoming events, search by name, and filter by category.</p>
+            </article>
+            <article class="home-feature">
+                <h3>Know before you go</h3>
+                <p>Review event details, schedules, and available capacity.</p>
+            </article>
+            <article class="home-feature">
+                <h3>Keep plans organized</h3>
+                <p>Sign in to review your registrations and manage your plans.</p>
+            </article>
+        </div>
+    </section>
 </div>
