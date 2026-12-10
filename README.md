@@ -18,7 +18,7 @@ CEMS is an ASP.NET Core MVC/Razor application using ASP.NET Core Identity, EF Co
 Verified in the current development environment:
 
 - .NET SDK `10.0.103`; target framework `net10.0`.
-- EF Core runtime and design packages `10.0.15`.
+- EF Core runtime and design packages `10.0.16`.
 - `dotnet ef` CLI `10.0.12` (same major/minor line as the project).
 - The Development connection string targets `localhost\SQLEXPRESS01`. The installed SQL Server edition and engine version have not been verified.
 
@@ -92,7 +92,7 @@ Live demo: <https://incredible-embrace-production.up.railway.app>
 
 `.github/workflows/cd.yml` deploys manually to the Railway production service and requires an explicit confirmation input; pushes do not deploy automatically. Add a Railway project token as the repository Actions secret `RAILWAY_TOKEN` (Settings → Secrets and variables → Actions). Never put the token in the workflow, source files, or chat. Run the CI workflow successfully before manually dispatching CD with the confirmation enabled, then verify the live URL above.
 
-Verified release evidence: CI run 2 passed on commit `dcdfe5b` ([run 48227187588](https://github.com/cmar1805/CampusEvents/actions/runs/48227187588)); CD run 4 passed by manual dispatch ([run 48234877200](https://github.com/cmar1805/CampusEvents/actions/runs/48234877200)). Both the public home and Events routes returned HTTP 200 on 2026-12-10.
+Verified release evidence: CI run 2 passed on commit `dcdfe5b` ([run 48227187588](https://github.com/cmar1805/CampusEvents/actions/runs/48227187588)); the latest CI run 4 passed on commit `659ae4a` ([run 48645040169](https://github.com/cmar1805/CampusEvents/actions/runs/48645040169)). CD run 4 passed by manual dispatch ([run 48234877200](https://github.com/cmar1805/CampusEvents/actions/runs/48234877200)); the latest CD run 5 deployed commit `659ae4a` ([run 48648454153](https://github.com/cmar1805/CampusEvents/actions/runs/48648454153)). After deployment, the public home and Events routes returned HTTP 200, and the homepage showed the updated hero headline.
 
 Production seeding is disabled by default. To initialize demo categories, events, and the Administrator and Organizer accounts, explicitly set `SeedData__Enabled=true` and all four `SeedAccounts__Administrator__Email`, `SeedAccounts__Administrator__Password`, `SeedAccounts__Organizer__Email`, and `SeedAccounts__Organizer__Password` variables in Railway, then deploy once. The app fails startup if seeding is enabled without all four account settings. After confirming the seed completed, remove the seed-account variables and set `SeedData__Enabled=false`, then redeploy. Use unique strong passwords and do not share them. This seeding does not run database migrations.
 
